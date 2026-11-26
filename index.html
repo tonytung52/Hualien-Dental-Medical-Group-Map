@@ -1,0 +1,1111 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>花蓮縣牙科醫療資源 3D 立體地圖｜診所・醫院・巡迴醫療站・特教機構</title>
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <style>
+    :root {
+      --grad-accent: linear-gradient(90deg, #60a5fa 0%, #a78bfa 50%, #f472b6 100%);
+      --glass-bg: rgba(255, 255, 255, 0.88);
+      --glass-border: rgba(148, 163, 184, 0.28);
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Inter", system-ui, sans-serif;
+      background: #e2e8f0;
+      color: #0f172a;
+    }
+    #map {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100vh;
+    }
+    .gradient-bar {
+      height: 3px;
+      background: var(--grad-accent);
+      border-radius: 999px;
+    }
+    .glass-panel {
+      background: var(--glass-bg);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid var(--glass-border);
+      box-shadow: 0 12px 36px -8px rgba(15, 23, 42, 0.18);
+    }
+    .control-panel-top-border {
+      position: relative;
+      overflow: hidden;
+    }
+    .control-panel-top-border::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 3px;
+      background: var(--grad-accent);
+    }
+    .pill-btn {
+      transition: all 0.18s ease;
+      cursor: pointer;
+      user-select: none;
+    }
+    .pill-btn:hover {
+      transform: translateY(-1px);
+    }
+    .pill-btn.active {
+      background: #0f172a;
+      color: #ffffff;
+      border-color: #0f172a;
+      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.22);
+    }
+    .cat-btn.active[data-cat="hospital"] {
+      background: #059669;
+      border-color: #059669;
+      color: #fff;
+    }
+    .cat-btn.active[data-cat="outreach"] {
+      background: #d97706;
+      border-color: #d97706;
+      color: #fff;
+    }
+    .cat-btn.active[data-cat="special"] {
+      background: #db2777;
+      border-color: #db2777;
+      color: #fff;
+    }
+    .cat-btn.active[data-cat="clinic"] {
+      background: #6366f1;
+      border-color: #6366f1;
+      color: #fff;
+    }
+    .legend-gradient {
+      background: linear-gradient(90deg, #60a5fa 0%, #8b5cf6 52%, #ec4899 100%);
+    }
+    /* Custom scrollbar for list drawer */
+    .custom-scroll::-webkit-scrollbar { width: 6px; }
+    .custom-scroll::-webkit-scrollbar-track { background: transparent; }
+    .custom-scroll::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.5); border-radius: 999px; }
+    .maplibregl-ctrl-bottom-right, .maplibregl-ctrl-top-right {
+      z-index: 15;
+    }
+    @media (max-width: 640px) {
+      .hide-xs { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <!-- Full-bleed 3D Map Canvas -->
+  <div id="map"></div>
+
+  <!-- Header moved to compact bottom bar for unobstructed 3D map reading -->
+
+  <!-- Hover Tooltip -->
+  <div id="hover-tooltip" class="pointer-events-none fixed z-30 hidden rounded-xl bg-slate-900/90 text-white px-3 py-2 text-xs shadow-xl backdrop-blur-md max-w-xs">
+    <div id="tt-badge" class="inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold mb-1"></div>
+    <div id="tt-name" class="font-bold text-sm leading-snug"></div>
+    <div id="tt-addr" class="text-slate-300 text-[11px] mt-0.5"></div>
+  </div>
+
+  <!-- Selected Facility 3D Detail Card -->
+  <aside id="detail-card" class="fixed top-3 sm:top-4 left-3 right-3 sm:left-4 sm:right-auto sm:w-96 z-25 hidden glass-panel rounded-2xl p-4 shadow-2xl transition-all">
+    <div class="flex items-start justify-between gap-2">
+      <div>
+        <span id="dc-badge" class="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold"></span>
+        <span id="dc-township" class="ml-1.5 text-xs font-medium text-slate-500"></span>
+      </div>
+      <button id="dc-close" type="button" aria-label="關閉資訊卡" class="rounded-lg p-1 text-slate-400 hover:bg-slate-200/60 hover:text-slate-700 transition">
+        ✕
+      </button>
+    </div>
+    <h2 id="dc-name" class="mt-1.5 text-lg font-bold text-slate-900 leading-snug"></h2>
+    <div class="mt-2.5 space-y-1.5 text-xs sm:text-sm text-slate-700">
+      <div class="flex items-start gap-2">
+        <span class="text-slate-400 shrink-0">📍</span>
+        <span id="dc-address" class="leading-relaxed"></span>
+      </div>
+      <div id="dc-phone-row" class="flex items-center gap-2">
+        <span class="text-slate-400 shrink-0">📞</span>
+        <a id="dc-phone" href="#" class="font-medium text-indigo-600 hover:underline"></a>
+      </div>
+      <div id="dc-note-row" class="flex items-start gap-2">
+        <span class="text-slate-400 shrink-0">🦷</span>
+        <span id="dc-note" class="text-xs text-slate-600 leading-relaxed"></span>
+      </div>
+      <div class="flex items-center gap-2 text-[11px] text-slate-400">
+        <span>🧭</span>
+        <span id="dc-coords"></span>
+      </div>
+    </div>
+    <div class="mt-3.5 flex flex-wrap gap-2">
+      <a id="dc-gmaps" href="#" target="_blank" rel="noopener noreferrer" class="flex-1 text-center rounded-xl bg-slate-900 text-white text-xs font-semibold py-2 px-3 hover:bg-slate-800 transition">
+        Google Maps 導航
+      </a>
+      <a id="dc-osm" href="#" target="_blank" rel="noopener noreferrer" class="rounded-xl bg-white border border-slate-300 text-slate-700 text-xs font-semibold py-2 px-3 hover:bg-slate-50 transition">
+        OSM 地圖
+      </a>
+      <button id="dc-copy" type="button" class="rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs font-semibold py-2 px-3 hover:bg-indigo-100 transition">
+        複製地址
+      </button>
+    </div>
+  </aside>
+
+  <!-- Directory List Drawer -->
+  <aside id="list-drawer" class="fixed top-3 sm:top-4 right-3 bottom-48 sm:bottom-44 w-[calc(100%-1.5rem)] sm:w-96 z-25 hidden glass-panel rounded-2xl flex flex-col overflow-hidden shadow-2xl">
+    <div class="px-4 py-3 border-b border-slate-200/80 flex items-center justify-between">
+      <div>
+        <h3 class="text-sm font-bold text-slate-900">醫療單位名錄清單</h3>
+        <p id="list-count" class="text-[11px] text-slate-500"></p>
+      </div>
+      <button id="list-close" type="button" class="rounded-lg px-2 py-1 text-xs font-medium text-slate-500 hover:bg-slate-200/60 hover:text-slate-800">
+        收合 ✕
+      </button>
+    </div>
+    <div id="list-body" class="flex-1 overflow-y-auto custom-scroll p-2 space-y-1.5"></div>
+  </aside>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="pointer-events-none fixed top-24 left-1/2 -translate-x-1/2 z-50 hidden rounded-full bg-slate-900 text-white px-4 py-1.5 text-xs font-medium shadow-lg"></div>
+
+  <!-- Bottom Centered Floating Control Panel -->
+  <section class="fixed bottom-3 left-0 right-0 z-20 flex justify-center px-2.5 sm:px-4 pointer-events-none">
+    <div class="pointer-events-auto glass-panel control-panel-top-border rounded-2xl p-2.5 sm:p-3 max-w-4xl w-full">
+      <!-- Compact Bottom Title & Stats Strip -->
+      <div class="flex flex-wrap items-center justify-between gap-1.5 pb-2 mb-2 border-b border-slate-200/80">
+        <div class="flex items-baseline gap-2 min-w-0">
+          <span class="text-[10px] sm:text-[11px] font-semibold tracking-[0.14em] text-indigo-600/90 shrink-0">// 花蓮牙醫 3D 地圖 //</span>
+          <h1 class="text-xs sm:text-sm font-bold tracking-tight text-slate-900 truncate">依山傍海，找到照顧笑容的地方</h1>
+        </div>
+        <span id="stats-pill" class="inline-flex items-center rounded-full bg-slate-900/5 border border-slate-300/60 px-2.5 py-0.5 text-[10px] sm:text-[11px] font-medium text-slate-700">
+          資料載入中…
+        </span>
+      </div>
+      <!-- Row 1: Quick Focus & Category Pills -->
+      <div class="flex flex-wrap items-center gap-1.5">
+        <button id="btn-dinghao" type="button" class="pill-btn rounded-full bg-amber-400 hover:bg-amber-500 text-slate-950 font-bold text-xs px-3 py-1.5 shadow-sm">
+          ★ 頂好牙醫診所
+        </button>
+        <button id="btn-county" type="button" class="pill-btn rounded-full bg-white border border-slate-300 text-slate-700 font-semibold text-xs px-2.5 py-1.5">
+          全縣
+        </button>
+        <button id="btn-city" type="button" class="pill-btn rounded-full bg-white border border-slate-300 text-slate-700 font-semibold text-xs px-2.5 py-1.5">
+          花蓮市區
+        </button>
+        <span class="hidden sm:inline-block h-4 w-px bg-slate-300 mx-0.5"></span>
+        <button type="button" data-cat="all" class="cat-btn pill-btn active rounded-full bg-white border border-slate-300 text-slate-700 font-semibold text-xs px-2.5 py-1.5">
+          全部 <span class="opacity-75" id="cnt-all"></span>
+        </button>
+        <button type="button" data-cat="clinic" class="cat-btn pill-btn rounded-full bg-white border border-slate-300 text-slate-700 font-semibold text-xs px-2.5 py-1.5">
+          牙醫診所 <span class="opacity-75" id="cnt-clinic"></span>
+        </button>
+        <button type="button" data-cat="hospital" class="cat-btn pill-btn rounded-full bg-white border border-slate-300 text-slate-700 font-semibold text-xs px-2.5 py-1.5">
+          醫院牙科 <span class="opacity-75" id="cnt-hospital"></span>
+        </button>
+        <button type="button" data-cat="outreach" class="cat-btn pill-btn rounded-full bg-white border border-slate-300 text-slate-700 font-semibold text-xs px-2.5 py-1.5">
+          巡迴醫療站 <span class="opacity-75" id="cnt-outreach"></span>
+        </button>
+        <button type="button" data-cat="special" class="cat-btn pill-btn rounded-full bg-white border border-slate-300 text-slate-700 font-semibold text-xs px-2.5 py-1.5">
+          特教與照護機構 <span class="opacity-75" id="cnt-special"></span>
+        </button>
+      </div>
+
+      <!-- Row 2: Search, Township Filter, View Toggles -->
+      <div class="mt-2 grid grid-cols-2 sm:grid-cols-12 gap-1.5 items-center">
+        <select id="township-select" aria-label="鄉鎮區篩選" class="col-span-1 sm:col-span-3 rounded-xl bg-white border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-400">
+          <option value="all">全花蓮（13 鄉鎮市）</option>
+        </select>
+        <input id="search-input" type="search" placeholder="搜尋診所、醫院、巡迴站或路名..." class="col-span-1 sm:col-span-4 rounded-xl bg-white border border-slate-300 px-3 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-400" />
+        <select id="basemap-select" aria-label="底圖切換" class="col-span-1 sm:col-span-2 rounded-xl bg-white border border-slate-300 px-2 py-1.5 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-400">
+          <option value="street">街道導航</option>
+          <option value="satellite">衛星影像</option>
+          <option value="light">極簡底圖</option>
+        </select>
+        <div class="col-span-1 sm:col-span-3 flex items-center justify-end gap-1.5">
+          <button id="btn-list" type="button" class="pill-btn flex-1 sm:flex-none rounded-xl bg-white border border-slate-300 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+            清單
+          </button>
+          <button id="btn-view-mode" type="button" class="pill-btn flex-1 sm:flex-none rounded-xl bg-white border border-slate-300 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+            平面
+          </button>
+          <button id="btn-replay" type="button" class="pill-btn rounded-xl bg-indigo-600 text-white px-2.5 py-1.5 text-xs font-semibold hover:bg-indigo-700">
+            重播
+          </button>
+        </div>
+      </div>
+
+      <!-- Row 3: Legend & Data Notes -->
+      <div class="mt-2 pt-2 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+        <div class="flex flex-wrap items-center gap-3">
+          <div class="flex items-center gap-1.5">
+            <span class="font-medium text-slate-700">光柱越高，醫療資源越密集</span>
+            <span class="text-slate-400">疏</span>
+            <span class="inline-block w-14 h-2 rounded-full legend-gradient"></span>
+            <span class="text-slate-400">密</span>
+          </div>
+          <div class="flex items-center gap-2 hide-xs">
+            <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-indigo-500"></span>診所</span>
+            <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-emerald-600"></span>醫院牙科</span>
+            <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-amber-600"></span>巡迴醫療站</span>
+            <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-pink-600"></span>特教／照護機構</span>
+          </div>
+        </div>
+        <button id="btn-notes-toggle" type="button" class="text-slate-500 hover:text-slate-800 font-medium flex items-center gap-1">
+          <span id="notes-arrow">▶</span> 資料來源與說明
+        </button>
+      </div>
+
+      <!-- Collapsible Data Notes -->
+      <div id="data-notes" class="hidden mt-2 pt-2 border-t border-slate-200/70 text-[11px] leading-relaxed text-slate-500 space-y-1">
+        <p>• <strong>資料整合範圍</strong>：整合<a href="https://www.hualien-dental.org.tw/contentPage.aspx?ccid=36" target="_blank" rel="noopener noreferrer" class="text-indigo-600 hover:underline">花蓮縣牙醫師公會診所名冊</a>（77 家診所）、花蓮縣設有牙科門診之 10 家醫院（含分院）、<a href="https://www.mohw.gov.tw/cp-16-81886-1.html" target="_blank" rel="noopener noreferrer" class="text-indigo-600 hover:underline">衛福部健保署偏鄉巡迴點與衛生所／衛生室</a>（15 處）及特教學校與長照／身障機構（4 處）。</p>
+        <p>• <strong>3D 立體建築與導航提醒</strong>：本圖採 MapLibre GL JS 3D 立體建築量體與密度光柱渲染，底圖採用 ArcGIS 街道／衛星圖磚；座標依地址與街區地標校準，就診或前往巡迴點前請先致電院所或衛生所確認當月門診排班，導航請使用資訊卡內之 Google Maps / OpenStreetMap 連結。</p>
+      </div>
+    </div>
+  </section>
+
+  <script>
+    // =========================================================================
+    // 1. Grounded Dataset: 105 Hualien Dental & Oral Care Facilities
+    // Categories: 'clinic' (76), 'hospital' (10), 'outreach' (15), 'special' (4)
+    // =========================================================================
+    const FACILITIES = [
+      // --- 10 Hospitals with Dental Departments ---
+      { id: 'h-1', cat: 'hospital', township: '新城鄉', name: '國軍花蓮總醫院（北埔總院區）', address: '花蓮縣新城鄉嘉里村嘉里路163號', phone: '03-8263151', lng: 121.6022, lat: 24.0279, note: '區域級醫院，設有牙科門診與急診醫療服務。', url: 'https://805.mnd.gov.tw/' },
+      { id: 'h-2', cat: 'hospital', township: '花蓮市', name: '佛教慈濟醫療財團法人花蓮慈濟醫院', address: '花蓮縣花蓮市中央路三段707號', phone: '03-8561825', lng: 121.5923, lat: 23.9949, note: '東部唯一醫學中心，設有完整牙科部、口腔顎面外科及特殊需求者牙科。', url: 'https://hlm.tzuchi.com.tw/' },
+      { id: 'h-3', cat: 'hospital', township: '花蓮市', name: '臺灣基督教門諾會醫療財團法人門諾醫院', address: '花蓮縣花蓮市民權路44號', phone: '03-8241234', lng: 121.6242, lat: 23.9873, note: '區域醫院，設有牙科門診並長期投入偏鄉及機構口腔照護。', url: 'https://www.mch.org.tw/' },
+      { id: 'h-4', cat: 'hospital', township: '花蓮市', name: '衛生福利部花蓮醫院', address: '花蓮縣花蓮市中正路600號', phone: '03-8358141', lng: 121.6088, lat: 23.9818, note: '公立區域醫院，設有牙科門診服務。', url: 'https://www.hwln.mohw.gov.tw/' },
+      { id: 'h-5', cat: 'hospital', township: '壽豐鄉', name: '門諾醫院壽豐分院', address: '花蓮縣壽豐鄉共和村魚池52號', phone: '03-8664600', lng: 121.4988, lat: 23.8615, note: '地區醫院分院，提供固定時段牙科門診（就診前請先確認門診表）。', url: 'https://www.mch.org.tw/Docs/809/Default.aspx' },
+      { id: 'h-6', cat: 'hospital', township: '鳳林鎮', name: '臺北榮民總醫院鳳林分院', address: '花蓮縣鳳林鎮中正路一段2號', phone: '03-8764539', lng: 121.4485, lat: 23.7418, note: '花蓮中區重要醫院，設有牙科門診服務。', url: 'https://www.vhfl.gov.tw/' },
+      { id: 'h-7', cat: 'hospital', township: '豐濱鄉', name: '衛生福利部花蓮醫院豐濱原住民分院', address: '花蓮縣豐濱鄉光豐路41號', phone: '03-8791156', lng: 121.5192, lat: 23.5975, note: '東海岸偏鄉醫療重鎮，提供固定時段牙科門診。', url: 'https://www.hwln.mohw.gov.tw/?aid=52&pid=91' },
+      { id: 'h-8', cat: 'hospital', township: '玉里鎮', name: '佛教慈濟醫療財團法人玉里慈濟醫院', address: '花蓮縣玉里鎮民權街1-1號', phone: '03-8882718', lng: 121.3182, lat: 23.3328, note: '花東縱谷南區醫院，設有牙科門診服務。', url: 'http://yuli.tzuchi.com.tw/' },
+      { id: 'h-9', cat: 'hospital', township: '玉里鎮', name: '臺北榮民總醫院玉里分院', address: '花蓮縣玉里鎮新興街91號', phone: '03-8883141', lng: 121.3125, lat: 23.3368, note: '南區大型公立醫院，設有牙科門診及長照醫療支援。', url: 'http://www.vhyl.gov.tw/' },
+      { id: 'h-10', cat: 'hospital', township: '玉里鎮', name: '衛生福利部玉里醫院', address: '花蓮縣玉里鎮中華路448號', phone: '03-8886141', lng: 121.3095, lat: 23.3442, note: '設有牙科門診，兼顧院內住民與社區民眾口腔照護。', url: 'https://www.ttyl.mohw.gov.tw/' },
+
+      // --- 15 Outreach Medical Stations (5 Health Centers + 2 Health Rooms + 8 Rural Schools) ---
+      { id: 'o-1', cat: 'outreach', township: '秀林鄉', name: '花蓮縣秀林鄉衛生所（牙科醫療站）', address: '花蓮縣秀林鄉秀林路88號', phone: '03-8612122', lng: 121.6215, lat: 24.1225, note: '設有牙科醫療站，並協調牙醫師公會支援崇德、佳民等村落外展共照。' },
+      { id: 'o-2', cat: 'outreach', township: '秀林鄉', name: '秀林鄉衛生所崇德衛生室', address: '花蓮縣秀林鄉崇德148號之1', phone: '03-8621053', lng: 121.6485, lat: 24.1672, note: '114年健保署媒合扶輪社新添全新牙科診療椅，提供偏鄉外展牙醫巡迴服務。' },
+      { id: 'o-3', cat: 'outreach', township: '秀林鄉', name: '秀林鄉衛生所佳民衛生室', address: '花蓮縣秀林鄉佳民村8鄰130號', phone: '03-8267545', lng: 121.5818, lat: 24.0375, note: '114年健保署媒合扶輪社新添全新牙科診療椅，提供醫牙共照巡迴服務。' },
+      { id: 'o-4', cat: 'outreach', township: '萬榮鄉', name: '花蓮縣萬榮鄉衛生所（牙科巡迴站）', address: '花蓮縣萬榮鄉萬榮村1鄰16號', phone: '03-8751651', lng: 121.4168, lat: 23.7135, note: '無牙醫鄉鎮，由牙醫師公會與醫療團隊定期進駐巡迴看診。' },
+      { id: 'o-5', cat: 'outreach', township: '瑞穗鄉', name: '花蓮縣瑞穗鄉衛生所（二樓牙科診間）', address: '花蓮縣瑞穗鄉民生街75號', phone: '03-8872045', lng: 121.3768, lat: 23.4978, note: '無牙醫鄉鎮，衛生所二樓設有牙科診間，由牙醫師公會醫師每月定期駐點看診。' },
+      { id: 'o-6', cat: 'outreach', township: '卓溪鄉', name: '花蓮縣卓溪鄉衛生所（牙科巡迴站）', address: '花蓮縣卓溪鄉卓溪村中正路65號', phone: '03-8882592', lng: 121.2985, lat: 23.3445, note: '無牙醫鄉鎮，由牙醫師公會與巡迴醫療團隊提供定期牙科診療服務。' },
+      { id: 'o-7', cat: 'outreach', township: '富里鄉', name: '花蓮縣富里鄉衛生所（牙科診間）', address: '花蓮縣富里鄉中山路203號', phone: '03-8831029', lng: 121.2505, lat: 23.1782, note: '設有牙科診間，採預約制提供偏鄉牙科門診服務。' },
+      { id: 'o-8', cat: 'outreach', township: '富里鄉', name: '富里鄉東里國小（校園牙科巡迴點）', address: '花蓮縣富里鄉東里村道化路74號', phone: '03-8861161', lng: 121.2815, lat: 23.2588, note: '健保署媒合扶輪社捐贈全新牙科診療椅，提供偏鄉學童定期口腔檢查與治療。' },
+      { id: 'o-9', cat: 'outreach', township: '卓溪鄉', name: '卓溪鄉卓清國小（校園牙科巡迴點）', address: '花蓮縣卓溪鄉卓清村1鄰清水6號', phone: '03-8801163', lng: 121.2755, lat: 23.2975, note: '極偏遠地區校園巡迴點，配備全新牙科診療椅支援牙醫師公會巡迴看診。' },
+      { id: 'o-10', cat: 'outreach', township: '卓溪鄉', name: '卓溪鄉立山國小（校園牙科巡迴點）', address: '花蓮縣卓溪鄉立山村9鄰90號', phone: '03-8841358', lng: 121.3345, lat: 23.4525, note: '配備捐贈牙科診療椅之偏鄉校園巡迴點，守護學童口腔健康。' },
+      { id: 'o-11', cat: 'outreach', township: '瑞穗鄉', name: '瑞穗鄉瑞穗國中（校園牙科巡迴點）', address: '花蓮縣瑞穗鄉成功北路18號', phone: '03-8873111', lng: 121.3752, lat: 23.5012, note: '配備全新牙科診療椅之校園巡迴點，由牙醫師公會定期駐校提供牙科診療。' },
+      { id: 'o-12', cat: 'outreach', township: '瑞穗鄉', name: '瑞穗鄉瑞美國小（校園牙科巡迴點）', address: '花蓮縣瑞穗鄉中山路二段389號', phone: '03-8872014', lng: 121.3855, lat: 23.4955, note: '配備全新牙科診療椅之校園巡迴點，提供學童口腔保健與治療。' },
+      { id: 'o-13', cat: 'outreach', township: '鳳林鎮', name: '鳳林鎮大榮國小（校園牙科巡迴點）', address: '花蓮縣鳳林鎮大榮里復興路85號', phone: '03-8763904', lng: 121.4648, lat: 23.7705, note: '配備全新牙科診療椅之偏鄉校園巡迴點。' },
+      { id: 'o-14', cat: 'outreach', township: '新城鄉', name: '新城鄉康樂國小（校園牙科巡迴點）', address: '花蓮縣新城鄉康樂村康樂一街38號', phone: '03-8265597', lng: 121.6168, lat: 24.0398, note: '配備全新牙科診療椅之校園巡迴點，改善學童看診環境。' },
+      { id: 'o-15', cat: 'outreach', township: '新城鄉', name: '新城鄉立幼兒園（學前口腔巡迴點）', address: '花蓮縣新城鄉康樂村大漢街396號', phone: '03-8261223', lng: 121.6135, lat: 24.0352, note: '配備全新牙科診療椅，提供幼兒早期口腔檢查與塗氟巡迴照護。' },
+
+      // --- 4 Special Education Schools & Care Institutions ---
+      { id: 's-1', cat: 'special', township: '花蓮市', name: '衛生福利部東區老人之家（牙科醫療站）', address: '花蓮縣花蓮市民權路125號', phone: '03-8509228', lng: 121.6266, lat: 23.9896, note: '設有機構牙科醫療站，由花蓮縣牙醫師公會醫療團定期進駐支援住民口腔照護。', url: 'https://ersch.mohw.gov.tw/' },
+      { id: 's-2', cat: 'special', township: '花蓮市', name: '花蓮黎明機構（黎明教養院）', address: '花蓮縣花蓮市民權路2-2號', phone: '03-8321220', lng: 121.6231, lat: 23.9854, note: '長期由特殊需求牙科醫師前往提供身心障礙者牙科診療與口腔照護輔導。', url: 'https://www.newdawn.org.tw/' },
+      { id: 's-3', cat: 'special', township: '吉安鄉', name: '國立花蓮特殊教育學校', address: '花蓮縣吉安鄉中山路二段2號', phone: '03-8544225', lng: 121.5861, lat: 23.9682, note: '透過健保特殊需求者牙科醫療服務計畫與公會／醫院團隊安排定期巡迴診療與衛教。', url: 'https://www.hlmrs.hlc.edu.tw/' },
+      { id: 's-4', cat: 'special', township: '花蓮市', name: '花蓮畢士大教養院', address: '花蓮縣花蓮市民權八街1號', phone: '03-8223908', lng: 121.6285, lat: 23.9918, note: '透過住宿式機構口腔照護計畫與特約牙醫師團隊提供定期口腔篩檢與照護指導。', url: 'https://www.bethesda.org.tw/' },
+
+      // --- 76 Dental Clinics (from Hualien Dental Association Directory) ---
+      { id: 'c-1', cat: 'clinic', township: '吉安鄉', name: '正光牙醫診所', address: '花蓮縣吉安鄉中山路3段260號', phone: '03-8526736', lng: 121.5732, lat: 23.9708 },
+      { id: 'c-2', cat: 'clinic', township: '吉安鄉', name: '慶豐牙科', address: '花蓮縣吉安鄉中山路3段315號', lng: 121.5714, lat: 23.9709 },
+      { id: 'c-3', cat: 'clinic', township: '吉安鄉', name: '川盛牙科', address: '花蓮縣吉安鄉吉安路2段271號', lng: 121.5612, lat: 23.9685 },
+      { id: 'c-4', cat: 'clinic', township: '花蓮市', name: '家傳牙科', address: '花蓮市建國路2段388號', lng: 121.5892, lat: 23.9794 },
+      { id: 'c-5', cat: 'clinic', township: '吉安鄉', name: '周牙科', address: '花蓮縣吉安鄉建國路2段233號', lng: 121.5795, lat: 23.9802 },
+      { id: 'c-6', cat: 'clinic', township: '吉安鄉', name: '健康牙科', address: '花蓮縣吉安鄉自強路650號', lng: 121.5854, lat: 23.9776 },
+      { id: 'c-7', cat: 'clinic', township: '吉安鄉', name: '汪牙醫', address: '花蓮縣吉安鄉自立路48號', lng: 121.5882, lat: 23.9762 },
+      { id: 'c-8', cat: 'clinic', township: '吉安鄉', name: '郭牙科', address: '花蓮縣吉安鄉建國路一段122號', lng: 121.5841, lat: 23.9798 },
+      { id: 'c-9', cat: 'clinic', township: '吉安鄉', name: '絕美時尚牙醫診所', address: '花蓮縣吉安鄉建國路1段71號', lng: 121.5865, lat: 23.9796 },
+      { id: 'c-10', cat: 'clinic', township: '吉安鄉', name: '尤牙科', address: '花蓮縣吉安鄉自立路2段140號', lng: 121.5875, lat: 23.9738 },
+      { id: 'c-11', cat: 'clinic', township: '吉安鄉', name: '宏康牙科', address: '花蓮縣吉安鄉福興村吉安路3段81號', lng: 121.5605, lat: 23.9612 },
+      { id: 'c-12', cat: 'clinic', township: '吉安鄉', name: '葉以嵩牙科', address: '花蓮縣吉安鄉中華路2段93-8號', lng: 121.5928, lat: 23.9682 },
+      { id: 'c-13', cat: 'clinic', township: '吉安鄉', name: '左岸牙科', address: '花蓮縣吉安鄉仁里5街220號', lng: 121.5935, lat: 23.9635 },
+      { id: 'c-14', cat: 'clinic', township: '鳳林鎮', name: '欣岡牙醫診所', address: '花蓮縣鳳林鎮民生街6-1號', lng: 121.4472, lat: 23.7458 },
+      { id: 'c-15', cat: 'clinic', township: '鳳林鎮', name: '林牙醫診所', address: '花蓮縣鳳林鎮中山路15號', lng: 121.4465, lat: 23.7442 },
+      { id: 'c-16', cat: 'clinic', township: '新城鄉', name: '北埔牙醫', address: '花蓮縣新城鄉北埔路228號', lng: 121.6012, lat: 24.0226 },
+      { id: 'c-17', cat: 'clinic', township: '吉安鄉', name: '昇陽牙科', address: '花蓮縣吉安鄉中正路一段157-1號', lng: 121.5812, lat: 23.9632 },
+      { id: 'c-18', cat: 'clinic', township: '吉安鄉', name: '古煥森牙科', address: '花蓮縣吉安鄉仁里3街18號', lng: 121.5924, lat: 23.9645 },
+      { id: 'c-19', cat: 'clinic', township: '吉安鄉', name: '玟蒂牙科', address: '花蓮縣吉安鄉宜昌七街5號', lng: 121.5848, lat: 23.9665 },
+      { id: 'c-20', cat: 'clinic', township: '吉安鄉', name: '李牙科', address: '花蓮縣吉安鄉中華路2段117號', lng: 121.5918, lat: 23.9675 },
+      { id: 'c-21', cat: 'clinic', township: '秀林鄉', name: '平安牙科', address: '花蓮縣秀林鄉加灣7鄰128-10號', lng: 121.6105, lat: 24.0932 },
+      { id: 'c-22', cat: 'clinic', township: '壽豐鄉', name: '上九牙科', address: '花蓮縣壽豐鄉壽豐路1段132號', lng: 121.5112, lat: 23.8705 },
+      { id: 'c-23', cat: 'clinic', township: '新城鄉', name: '欣成牙醫', address: '花蓮縣新城鄉北埔村光復路425號', phone: '03-8262508', lng: 121.5998, lat: 24.0210 },
+      { id: 'c-24', cat: 'clinic', township: '玉里鎮', name: '徐牙醫', address: '花蓮縣玉里鎮中華路33號', lng: 121.3155, lat: 23.3345 },
+      { id: 'c-25', cat: 'clinic', township: '玉里鎮', name: '永生牙科', address: '花蓮縣玉里鎮大同路225號', lng: 121.3175, lat: 23.3352 },
+      { id: 'c-26', cat: 'clinic', township: '光復鄉', name: '光復牙科', address: '花蓮縣光復鄉敦厚路8號', lng: 121.4228, lat: 23.6662 },
+      { id: 'c-27', cat: 'clinic', township: '光復鄉', name: '菁華牙科', address: '花蓮縣光復鄉中華路205號', lng: 121.4241, lat: 23.6675 },
+      { id: 'c-28', cat: 'clinic', township: '玉里鎮', name: '向日葵牙醫診所', address: '花蓮縣玉里鎮中城里光明街3-1號', lng: 121.3168, lat: 23.3338 },
+      { id: 'c-29', cat: 'clinic', township: '花蓮市', name: '頂好牙科（頂好牙醫診所）', address: '花蓮市忠孝街89-1號', lng: 121.6079, lat: 23.9748, highlight: true, note: '特別標示診所；位於花蓮市忠孝街核心生活圈。' },
+      { id: 'c-30', cat: 'clinic', township: '花蓮市', name: '石牙科', address: '花蓮市仁愛街50號', lng: 121.6085, lat: 23.9765 },
+      { id: 'c-31', cat: 'clinic', township: '花蓮市', name: '仁仁牙科', address: '花蓮市信義街32-2號', lng: 121.6095, lat: 23.9752 },
+      { id: 'c-32', cat: 'clinic', township: '花蓮市', name: '邱德惠牙科', address: '花蓮市中山路861號', phone: '03-8568828', lng: 121.5948, lat: 23.9912 },
+      { id: 'c-33', cat: 'clinic', township: '花蓮市', name: '薛治國牙科', address: '花蓮市中山路845號', lng: 121.5955, lat: 23.9906 },
+      { id: 'c-34', cat: 'clinic', township: '花蓮市', name: '中和牙科', address: '花蓮市中和街145號1樓', lng: 121.6032, lat: 23.9718 },
+      { id: 'c-35', cat: 'clinic', township: '花蓮市', name: '傑美牙科', address: '花蓮市中正路103號', lng: 121.6042, lat: 23.9698 },
+      { id: 'c-36', cat: 'clinic', township: '花蓮市', name: '畢牙科', address: '花蓮市中華路251-2號', lng: 121.6054, lat: 23.9742 },
+      { id: 'c-37', cat: 'clinic', township: '花蓮市', name: '博愛牙醫', address: '花蓮市博愛街185號', lng: 121.6072, lat: 23.9772 },
+      { id: 'c-38', cat: 'clinic', township: '花蓮市', name: '鄭牙科', address: '花蓮市博愛街207號', lng: 121.6066, lat: 23.9776 },
+      { id: 'c-39', cat: 'clinic', township: '花蓮市', name: '德生牙醫', address: '花蓮市節約街28號', lng: 121.6088, lat: 23.9785 },
+      { id: 'c-40', cat: 'clinic', township: '花蓮市', name: '一心牙科', address: '花蓮市新港街39號', lng: 121.6112, lat: 23.9792 },
+      { id: 'c-41', cat: 'clinic', township: '花蓮市', name: '真善美牙科', address: '花蓮市莊敬路206號', lng: 121.5978, lat: 23.9875 },
+      { id: 'c-42', cat: 'clinic', township: '花蓮市', name: '歐美牙科', address: '花蓮市莊敬路228號', lng: 121.5972, lat: 23.9882 },
+      { id: 'c-43', cat: 'clinic', township: '花蓮市', name: '微笑牙科', address: '花蓮市富國路3號', lng: 121.5992, lat: 23.9892 },
+      { id: 'c-44', cat: 'clinic', township: '花蓮市', name: '何煥泉牙科', address: '花蓮市商校街180號', lng: 121.6025, lat: 23.9842 },
+      { id: 'c-45', cat: 'clinic', township: '花蓮市', name: '東成牙科', address: '花蓮市商校街190號', lng: 121.6022, lat: 23.9848 },
+      { id: 'c-46', cat: 'clinic', township: '花蓮市', name: '國泰牙醫', address: '花蓮市林森路395號', lng: 121.6052, lat: 23.9835 },
+      { id: 'c-47', cat: 'clinic', township: '花蓮市', name: '鄭超仁牙科', address: '花蓮市明禮路77號', lng: 121.6102, lat: 23.9808 },
+      { id: 'c-48', cat: 'clinic', township: '花蓮市', name: '蕭牙科', address: '花蓮市三民街42-2號', lng: 121.6108, lat: 23.9798 },
+      { id: 'c-49', cat: 'clinic', township: '花蓮市', name: '郭明宗牙科診所', address: '花蓮市建中街42號', lng: 121.6042, lat: 23.9785 },
+      { id: 'c-50', cat: 'clinic', township: '花蓮市', name: '誠品牙科', address: '花蓮市林森路197號', lng: 121.6058, lat: 23.9792 },
+      { id: 'c-51', cat: 'clinic', township: '花蓮市', name: '甘牙科', address: '花蓮市博愛街231-1號', lng: 121.6058, lat: 23.9781 },
+      { id: 'c-52', cat: 'clinic', township: '花蓮市', name: '信望愛牙科', address: '花蓮市大同街9-1號', lng: 121.6094, lat: 23.9768 },
+      { id: 'c-53', cat: 'clinic', township: '花蓮市', name: '遠東牙科', address: '花蓮市建林街188號', phone: '03-8358199', lng: 121.6048, lat: 23.9762 },
+      { id: 'c-54', cat: 'clinic', township: '花蓮市', name: '中心牙科', address: '花蓮市光復街37號', lng: 121.6118, lat: 23.9772 },
+      { id: 'c-55', cat: 'clinic', township: '花蓮市', name: '華信牙醫', address: '花蓮市和平路236號', lng: 121.6018, lat: 23.9735 },
+      { id: 'c-56', cat: 'clinic', township: '花蓮市', name: '天祥牙科', address: '花蓮市南京街247號', lng: 121.6115, lat: 23.9756 },
+      { id: 'c-57', cat: 'clinic', township: '花蓮市', name: '信宇牙科', address: '花蓮市中美路65-1號', lng: 121.6212, lat: 23.9862 },
+      { id: 'c-58', cat: 'clinic', township: '花蓮市', name: '崔牙科診所', address: '花蓮市中美路95-6號', lng: 121.6218, lat: 23.9874 },
+      { id: 'c-59', cat: 'clinic', township: '花蓮市', name: '林肯牙科診所', address: '花蓮市中美路178號1樓', phone: '03-8232168', lng: 121.6228, lat: 23.9898 },
+      { id: 'c-60', cat: 'clinic', township: '花蓮市', name: '榮信牙醫', address: '花蓮市府前路202號', lng: 121.6175, lat: 23.9885 },
+      { id: 'c-61', cat: 'clinic', township: '花蓮市', name: '柯牙科', address: '花蓮市華廈街8-1號', lng: 121.6158, lat: 23.9896 },
+      { id: 'c-62', cat: 'clinic', township: '花蓮市', name: '安全牙科', address: '花蓮市中美路236號', lng: 121.6238, lat: 23.9918 },
+      { id: 'c-63', cat: 'clinic', township: '花蓮市', name: '山水牙科', address: '花蓮市永興路78號', lng: 121.6182, lat: 23.9938 },
+      { id: 'c-64', cat: 'clinic', township: '花蓮市', name: '政安牙醫診所', address: '花蓮市富吉路5號', lng: 121.5985, lat: 23.9898 },
+      { id: 'c-65', cat: 'clinic', township: '花蓮市', name: '頂新牙醫診所', address: '花蓮市中美路85-2號', lng: 121.6215, lat: 23.9869 },
+      { id: 'c-66', cat: 'clinic', township: '花蓮市', name: '小美牙醫診所', address: '花蓮市中正路130號', lng: 121.6048, lat: 23.9708 },
+      { id: 'c-67', cat: 'clinic', township: '花蓮市', name: '常春藤牙醫診所', address: '花蓮市大同街42-1號', lng: 121.6089, lat: 23.9762 },
+      { id: 'c-68', cat: 'clinic', township: '玉里鎮', name: '沐恩牙醫診所', address: '花蓮縣玉里鎮中正路136號', lng: 121.3145, lat: 23.3358 },
+      { id: 'c-69', cat: 'clinic', township: '花蓮市', name: '敏敏牙醫診所', address: '花蓮市博愛街174-1號', lng: 121.6075, lat: 23.9769 },
+      { id: 'c-70', cat: 'clinic', township: '花蓮市', name: '小人國牙醫診所', address: '花蓮市中美三街88-2號', lng: 121.6245, lat: 23.9932 },
+      { id: 'c-71', cat: 'clinic', township: '花蓮市', name: '英倫美學牙醫診所', address: '花蓮市中山路585號', lng: 121.6012, lat: 23.9852 },
+      { id: 'c-72', cat: 'clinic', township: '花蓮市', name: '之門牙醫診所', address: '花蓮市中美路111-1號', lng: 121.6221, lat: 23.9881 },
+      { id: 'c-73', cat: 'clinic', township: '花蓮市', name: '菁湛牙醫診所', address: '花蓮市博愛街252號', lng: 121.6051, lat: 23.9786 },
+      { id: 'c-74', cat: 'clinic', township: '花蓮市', name: '永晴美學牙醫診所', address: '花蓮市德安二街58號', lng: 121.6002, lat: 23.9702 },
+      { id: 'c-75', cat: 'clinic', township: '花蓮市', name: '美邦牙醫診所', address: '花蓮市府前路300之6號', lng: 121.6168, lat: 23.9912 },
+      { id: 'c-76', cat: 'clinic', township: '花蓮市', name: '游傑丞牙醫診所', address: '花蓮市中美路248號1樓', lng: 121.6241, lat: 23.9924 },
+      { id: 'c-77', cat: 'clinic', township: '吉安鄉', name: '花蓮成功牙醫診所', address: '花蓮縣吉安鄉北昌村和平路一段85號', phone: '03-8460069', lng: 121.5868, lat: 23.9735 }
+    ];
+
+    // Category metadata
+    const CAT_META = {
+      clinic: { label: '牙醫診所', badgeBg: 'bg-indigo-100 text-indigo-800', dotColor: '#6366f1' },
+      hospital: { label: '醫院牙科', badgeBg: 'bg-emerald-100 text-emerald-800', dotColor: '#059669' },
+      outreach: { label: '巡迴醫療站', badgeBg: 'bg-amber-100 text-amber-800', dotColor: '#d97706' },
+      special: { label: '特教與照護機構', badgeBg: 'bg-pink-100 text-pink-800', dotColor: '#db2777' }
+    };
+
+    const TOWNSHIPS = [
+      '花蓮市', '吉安鄉', '新城鄉', '秀林鄉', '壽豐鄉',
+      '鳳林鎮', '光復鄉', '豐濱鄉', '瑞穗鄉', '萬榮鄉',
+      '玉里鎮', '卓溪鄉', '富里鄉'
+    ];
+
+    // Precompute local density for each facility (within ~1.5km) for 3D light-pillar height
+    FACILITIES.forEach(item => {
+      let neighbors = 0;
+      FACILITIES.forEach(other => {
+        const dLat = (item.lat - other.lat) * 111;
+        const dLng = (item.lng - other.lng) * 101;
+        const distKm = Math.sqrt(dLat * dLat + dLng * dLng);
+        if (distKm <= 1.5) neighbors++;
+      });
+      item.density = neighbors;
+    });
+
+    // =========================================================================
+    // 2. Geometry Helpers: Create 3D Building Footprints & 3D Light Pillars
+    // =========================================================================
+    function rectPolygon(lng, lat, halfWidthM, halfDepthM) {
+      const dLng = halfWidthM / (111320 * Math.cos(lat * Math.PI / 180));
+      const dLat = halfDepthM / 110540;
+      return [[
+        [lng - dLng, lat - dLat],
+        [lng + dLng, lat - dLat],
+        [lng + dLng, lat + dLat],
+        [lng - dLng, lat + dLat],
+        [lng - dLng, lat - dLat]
+      ]];
+    }
+
+    function getDensityColor(item) {
+      if (item.highlight) return '#f59e0b';
+      if (item.cat === 'hospital') return '#059669';
+      if (item.cat === 'outreach') return '#d97706';
+      if (item.cat === 'special') return '#db2777';
+      // Clinic density gradient: blue -> purple -> pink
+      const t = Math.min(1, (item.density - 1) / 28);
+      if (t < 0.35) return '#60a5fa';
+      if (t < 0.7) return '#8b5cf6';
+      return '#ec4899';
+    }
+
+    function getBuildingHeight(item) {
+      if (item.cat === 'hospital') return 68;
+      if (item.cat === 'special') return 46;
+      if (item.cat === 'outreach') return 38;
+      return item.highlight ? 42 : 26;
+    }
+
+    function getPillarHeight(item, scale = 1) {
+      const base = getBuildingHeight(item);
+      // Compact, proportional 3D light pillar height
+      const extra = item.cat === 'hospital' ? 88 : (item.cat === 'special' ? 68 : (item.cat === 'outreach' ? 58 : 24 + item.density * 4.5));
+      return (base + extra) * scale;
+    }
+
+    function buildGeoJSON(items, animScale = 1) {
+      const buildings = [];
+      const pillars = [];
+
+      items.forEach(item => {
+        const bSize = item.cat === 'hospital' ? 44 : (item.cat === 'special' ? 32 : (item.cat === 'outreach' ? 26 : 18));
+        const pSize = item.cat === 'hospital' ? 9 : (item.highlight ? 8 : 5.5);
+        const bHeight = getBuildingHeight(item) * animScale;
+        const pHeight = getPillarHeight(item, animScale);
+        const color = getDensityColor(item);
+        const mainColor = item.highlight ? '#f59e0b' : (item.cat === 'hospital' ? '#10b981' : (item.cat === 'outreach' ? '#fb923c' : (item.cat === 'special' ? '#ec4899' : '#64748b')));
+        const podiumColor = item.highlight ? '#fde68a' : (item.cat === 'hospital' ? '#a7f3d0' : (item.cat === 'outreach' ? '#fed7aa' : (item.cat === 'special' ? '#fbcfe8' : '#cbd5e1')));
+
+        // Architectural 3D Podium Base
+        buildings.push({
+          type: 'Feature',
+          id: item.id + '-podium',
+          properties: {
+            id: item.id, name: item.name, cat: item.cat, township: item.township, address: item.address,
+            height: bHeight * 0.42, base: 0, color: podiumColor
+          },
+          geometry: { type: 'Polygon', coordinates: rectPolygon(item.lng, item.lat, bSize * 1.18, bSize * 0.96) }
+        });
+
+        // Architectural 3D Main Building Volume
+        buildings.push({
+          type: 'Feature',
+          id: item.id,
+          properties: {
+            id: item.id, name: item.name, cat: item.cat, township: item.township, address: item.address,
+            height: bHeight, base: bHeight * 0.42, color: mainColor
+          },
+          geometry: { type: 'Polygon', coordinates: rectPolygon(item.lng, item.lat, bSize * 0.82, bSize * 0.72) }
+        });
+
+        // Compact 3D Light Pillar atop building roof
+        pillars.push({
+          type: 'Feature',
+          id: item.id,
+          properties: {
+            id: item.id, name: item.name, cat: item.cat, township: item.township, address: item.address,
+            height: pHeight, base: bHeight, color: color
+          },
+          geometry: { type: 'Polygon', coordinates: rectPolygon(item.lng, item.lat, pSize, pSize) }
+        });
+      });
+
+      return {
+        buildings: { type: 'FeatureCollection', features: buildings },
+        pillars: { type: 'FeatureCollection', features: pillars }
+      };
+    }
+
+    // =========================================================================
+    // 3. State & Basemap Styles (Keyless ArcGIS MapServer Tiles)
+    // =========================================================================
+    const BASEMAPS = {
+      street: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+      satellite: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      light: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}'
+    };
+
+    const state = {
+      cat: 'all',
+      township: 'all',
+      search: '',
+      is3D: true,
+      basemap: 'street',
+      selectedId: null,
+      listOpen: false
+    };
+
+    // Populate township dropdown & counts
+    const townshipSelect = document.getElementById('township-select');
+    TOWNSHIPS.forEach(t => {
+      const count = FACILITIES.filter(f => f.township === t).length;
+      const opt = document.createElement('option');
+      opt.value = t;
+      opt.textContent = `${t} (${count})`;
+      townshipSelect.appendChild(opt);
+    });
+
+    document.getElementById('cnt-all').textContent = `(${FACILITIES.length})`;
+    document.getElementById('cnt-clinic').textContent = `(${FACILITIES.filter(f => f.cat === 'clinic').length})`;
+    document.getElementById('cnt-hospital').textContent = `(${FACILITIES.filter(f => f.cat === 'hospital').length})`;
+    document.getElementById('cnt-outreach').textContent = `(${FACILITIES.filter(f => f.cat === 'outreach').length})`;
+    document.getElementById('cnt-special').textContent = `(${FACILITIES.filter(f => f.cat === 'special').length})`;
+
+    function getFilteredFacilities() {
+      const q = state.search.trim().toLowerCase();
+      return FACILITIES.filter(f => {
+        if (state.cat !== 'all' && f.cat !== state.cat) return false;
+        if (state.township !== 'all' && f.township !== state.township) return false;
+        if (q) {
+          const hay = `${f.name} ${f.address} ${f.township} ${f.phone || ''} ${f.note || ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+    }
+
+    // =========================================================================
+    // 4. Initialize MapLibre GL JS 3D Map (with Isometric 3D Canvas Fallback)
+    // =========================================================================
+    let map = null;
+    let useFallback = false;
+    let animFrame = null;
+    let animScaleGlobal = 1;
+
+    // Fallback 3D Canvas state
+    const fbState = {
+      centerLng: 121.58,
+      centerLat: 23.95,
+      zoom: 12.2,
+      pitch: 56,
+      canvas: null,
+      ctx: null,
+      hitBoxes: []
+    };
+
+    function initFallbackCanvas() {
+      useFallback = true;
+      const container = document.getElementById('map');
+      container.innerHTML = '';
+      const canvas = document.createElement('canvas');
+      canvas.style.width = '100%';
+      canvas.style.height = '100%';
+      canvas.style.display = 'block';
+      container.appendChild(canvas);
+      fbState.canvas = canvas;
+      fbState.ctx = canvas.getContext('2d');
+
+      function resize() {
+        const dpr = window.devicePixelRatio || 1;
+        canvas.width = container.clientWidth * dpr;
+        canvas.height = container.clientHeight * dpr;
+        fbState.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        drawFallback(getFilteredFacilities());
+      }
+      window.addEventListener('resize', resize);
+      resize();
+
+      canvas.addEventListener('click', (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const mx = e.clientX - rect.left;
+        const my = e.clientY - rect.top;
+        for (let i = fbState.hitBoxes.length - 1; i >= 0; i--) {
+          const b = fbState.hitBoxes[i];
+          if (mx >= b.x - b.w && mx <= b.x + b.w && my >= b.y - b.h && my <= b.y + 10) {
+            selectFacility(b.id);
+            return;
+          }
+        }
+      });
+    }
+
+    function projectFallback(lng, lat, w, h) {
+      const scale = Math.pow(2, fbState.zoom - 9) * 180;
+      const x = w / 2 + (lng - fbState.centerLng) * scale * 0.92;
+      const tilt = state.is3D ? 0.62 : 1.0;
+      const y = h / 2 - (lat - fbState.centerLat) * scale * tilt;
+      return { x, y };
+    }
+
+    function drawFallback(items) {
+      if (!fbState.ctx || !fbState.canvas) return;
+      const ctx = fbState.ctx;
+      const w = fbState.canvas.clientWidth || window.innerWidth;
+      const h = fbState.canvas.clientHeight || window.innerHeight;
+
+      const bg = ctx.createLinearGradient(0, 0, w, h);
+      bg.addColorStop(0, '#e0e7ff');
+      bg.addColorStop(0.5, '#f1f5f9');
+      bg.addColorStop(1, '#fce7f3');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, w, h);
+
+      // Subtle cartographic grid
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.18)';
+      ctx.lineWidth = 1;
+      for (let gx = 0; gx < w; gx += 48) {
+        ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, h); ctx.stroke();
+      }
+      for (let gy = 0; gy < h; gy += 48) {
+        ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke();
+      }
+
+      // Draw Hualien coastline & valley corridor reference
+      const coast = [
+        [121.66, 24.18], [121.63, 24.04], [121.63, 23.97], [121.58, 23.90],
+        [121.55, 23.75], [121.52, 23.60], [121.49, 23.45], [121.41, 23.25], [121.35, 23.15]
+      ];
+      ctx.beginPath();
+      coast.forEach((pt, idx) => {
+        const p = projectFallback(pt[0], pt[1], w, h);
+        if (idx === 0) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
+      });
+      ctx.lineTo(w + 50, h + 50);
+      ctx.lineTo(w + 50, -50);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(186, 230, 253, 0.45)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.5)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Sort back-to-front by latitude for clean 3D occlusion
+      const sorted = [...items].sort((a, b) => b.lat - a.lat);
+      fbState.hitBoxes = [];
+
+      function drawIsoPrism(cx, cy, rx, ry, h, topCol, leftCol, rightCol) {
+        if (!state.is3D) {
+          ctx.fillStyle = topCol;
+          ctx.fillRect(cx - rx, cy - ry, rx * 2, ry * 2);
+          return;
+        }
+        // Left face
+        ctx.beginPath();
+        ctx.moveTo(cx - rx, cy);
+        ctx.lineTo(cx, cy + ry);
+        ctx.lineTo(cx, cy + ry - h);
+        ctx.lineTo(cx - rx, cy - h);
+        ctx.closePath();
+        ctx.fillStyle = leftCol;
+        ctx.fill();
+        // Right face
+        ctx.beginPath();
+        ctx.moveTo(cx, cy + ry);
+        ctx.lineTo(cx + rx, cy);
+        ctx.lineTo(cx + rx, cy - h);
+        ctx.lineTo(cx, cy + ry - h);
+        ctx.closePath();
+        ctx.fillStyle = rightCol;
+        ctx.fill();
+        // Top roof face
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - ry - h);
+        ctx.lineTo(cx + rx, cy - h);
+        ctx.lineTo(cx, cy + ry - h);
+        ctx.lineTo(cx - rx, cy - h);
+        ctx.closePath();
+        ctx.fillStyle = topCol;
+        ctx.fill();
+      }
+
+      sorted.forEach(item => {
+        const p = projectFallback(item.lng, item.lat, w, h);
+        if (p.x < -40 || p.x > w + 40 || p.y < -40 || p.y > h + 40) return;
+
+        const rx = item.cat === 'hospital' ? 11 : (item.cat === 'special' ? 8.5 : (item.cat === 'outreach' ? 7.5 : 6));
+        const ry = rx * 0.55;
+        const bH = (getBuildingHeight(item) * 0.34) * animScaleGlobal;
+        const pH = (getPillarHeight(item, animScaleGlobal) - getBuildingHeight(item) * animScaleGlobal) * 0.30 * (state.is3D ? 1 : 0.1);
+        const col = getDensityColor(item);
+
+        // Ground shadow
+        if (state.is3D) {
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.14)';
+          ctx.beginPath();
+          ctx.ellipse(p.x + 3, p.y + 2, rx * 1.15, ry * 1.1, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Architectural 3D isometric building (podium + upper tower)
+        const palette = item.highlight
+          ? ['#fde68a', '#f59e0b', '#d97706']
+          : item.cat === 'hospital'
+          ? ['#6ee7b7', '#10b981', '#047857']
+          : item.cat === 'outreach'
+          ? ['#fdba74', '#f97316', '#c2410c']
+          : item.cat === 'special'
+          ? ['#f9a8d4', '#ec4899', '#be185d']
+          : ['#cbd5e1', '#64748b', '#475569'];
+
+        drawIsoPrism(p.x, p.y, rx * 1.15, ry * 1.15, bH * 0.42, palette[0], palette[1], palette[2]);
+        drawIsoPrism(p.x, p.y - bH * 0.42, rx * 0.8, ry * 0.8, bH * 0.58, palette[0], palette[1], palette[2]);
+
+        // Compact 3D glowing density pillar rising from roof
+        const roofY = state.is3D ? p.y - bH : p.y;
+        if (state.is3D && pH > 2) {
+          const grad = ctx.createLinearGradient(p.x, roofY - pH, p.x, roofY);
+          grad.addColorStop(0, col);
+          grad.addColorStop(1, 'rgba(255,255,255,0.25)');
+          ctx.fillStyle = grad;
+          ctx.fillRect(p.x - 1.8, roofY - pH, 3.6, pH);
+
+          ctx.beginPath();
+          ctx.arc(p.x, roofY - pH, item.cat === 'hospital' || item.highlight ? 3.5 : 2.3, 0, Math.PI * 2);
+          ctx.fillStyle = col;
+          ctx.fill();
+        }
+
+        fbState.hitBoxes.push({ id: item.id, x: p.x, y: roofY, w: rx + 2, h: pH + bH + 8 });
+      });
+    }
+
+    function flyMapTo(opts) {
+      if (useFallback) {
+        if (opts.center) {
+          fbState.centerLng = opts.center[0];
+          fbState.centerLat = opts.center[1];
+        }
+        if (typeof opts.zoom === 'number') fbState.zoom = opts.zoom;
+        drawFallback(getFilteredFacilities());
+      } else if (map) {
+        map.flyTo(opts);
+      }
+    }
+
+    function animatePillars(items) {
+      if (animFrame) cancelAnimationFrame(animFrame);
+      const start = performance.now();
+      const duration = 650;
+      function step(now) {
+        const t = Math.min(1, (now - start) / duration);
+        const eased = 1 - Math.pow(1 - t, 3);
+        animScaleGlobal = Math.max(0.05, eased);
+        if (useFallback) {
+          drawFallback(items);
+        } else if (map && map.isStyleLoaded()) {
+          const geo = buildGeoJSON(items, animScaleGlobal);
+          if (map.getSource('buildings')) map.getSource('buildings').setData(geo.buildings);
+          if (map.getSource('pillars')) map.getSource('pillars').setData(geo.pillars);
+        }
+        if (t < 1) animFrame = requestAnimationFrame(step);
+      }
+      animFrame = requestAnimationFrame(step);
+    }
+
+    function updateUI() {
+      const filtered = getFilteredFacilities();
+      const cClinic = filtered.filter(f => f.cat === 'clinic').length;
+      const cHosp = filtered.filter(f => f.cat === 'hospital').length;
+      const cOut = filtered.filter(f => f.cat === 'outreach').length;
+      const cSpec = filtered.filter(f => f.cat === 'special').length;
+
+      document.getElementById('stats-pill').textContent =
+        `顯示 ${filtered.length} 處單位（${cClinic} 診所 · ${cHosp} 醫院 · ${cOut} 巡迴站 · ${cSpec} 特教/照護機構）`;
+
+      if (useFallback) {
+        animatePillars(filtered);
+      } else if (map && map.isStyleLoaded()) {
+        animatePillars(filtered);
+      }
+      renderListDrawer(filtered);
+    }
+
+    if (typeof maplibregl !== 'undefined') {
+      try {
+        map = new maplibregl.Map({
+          container: 'map',
+          center: [121.603, 23.982],
+          zoom: 12.6,
+          pitch: 56,
+          bearing: -14,
+          antialias: true,
+          style: {
+            version: 8,
+            sources: {
+              basemap: {
+                type: 'raster',
+                tiles: [BASEMAPS.street],
+                tileSize: 256,
+                attribution: 'Esri ArcGIS & OpenStreetMap Contributors'
+              },
+              buildings: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
+              pillars: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } }
+            },
+            layers: [
+              { id: 'basemap-layer', type: 'raster', source: 'basemap', minzoom: 0, maxzoom: 19 },
+              {
+                id: 'buildings-3d',
+                type: 'fill-extrusion',
+                source: 'buildings',
+                paint: {
+                  'fill-extrusion-color': ['get', 'color'],
+                  'fill-extrusion-height': ['get', 'height'],
+                  'fill-extrusion-base': ['get', 'base'],
+                  'fill-extrusion-opacity': 0.92
+                }
+              },
+              {
+                id: 'pillars-3d',
+                type: 'fill-extrusion',
+                source: 'pillars',
+                paint: {
+                  'fill-extrusion-color': ['get', 'color'],
+                  'fill-extrusion-height': ['get', 'height'],
+                  'fill-extrusion-base': ['get', 'base'],
+                  'fill-extrusion-opacity': 0.78
+                }
+              }
+            ]
+          }
+        });
+
+        map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
+
+        map.on('load', () => {
+          updateUI();
+          const tooltip = document.getElementById('hover-tooltip');
+          const ttBadge = document.getElementById('tt-badge');
+          const ttName = document.getElementById('tt-name');
+          const ttAddr = document.getElementById('tt-addr');
+
+          ['buildings-3d', 'pillars-3d'].forEach(layerId => {
+            map.on('mousemove', layerId, (e) => {
+              map.getCanvas().style.cursor = 'pointer';
+              const props = e.features[0].properties;
+              const meta = CAT_META[props.cat];
+              ttBadge.textContent = meta.label;
+              ttBadge.className = `inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold mb-1 ${meta.badgeBg}`;
+              ttName.textContent = props.name;
+              ttAddr.textContent = `${props.township} · ${props.address}`;
+              tooltip.style.left = `${Math.min(window.innerWidth - 260, e.point.x + 14)}px`;
+              tooltip.style.top = `${Math.max(12, e.point.y - 16)}px`;
+              tooltip.classList.remove('hidden');
+            });
+
+            map.on('mouseleave', layerId, () => {
+              map.getCanvas().style.cursor = '';
+              tooltip.classList.add('hidden');
+            });
+
+            map.on('click', layerId, (e) => {
+              const id = e.features[0].properties.id;
+              selectFacility(id);
+            });
+          });
+        });
+      } catch (err) {
+        initFallbackCanvas();
+      }
+    } else {
+      initFallbackCanvas();
+    }
+
+    // Immediate UI hydration (even before map tiles finish loading)
+    updateUI();
+
+    // =========================================================================
+    // 5. Detail Card & List Drawer
+    // =========================================================================
+    function showToast(msg) {
+      const toast = document.getElementById('toast');
+      toast.textContent = msg;
+      toast.classList.remove('hidden');
+      clearTimeout(toast._timer);
+      toast._timer = setTimeout(() => toast.classList.add('hidden'), 2200);
+    }
+
+    function selectFacility(id) {
+      const item = FACILITIES.find(f => f.id === id);
+      if (!item) return;
+      state.selectedId = id;
+
+      flyMapTo({
+        center: [item.lng, item.lat],
+        zoom: 15.8,
+        pitch: state.is3D ? 60 : 0,
+        bearing: state.is3D ? -18 : 0,
+        duration: 950
+      });
+
+      const meta = CAT_META[item.cat];
+      const badge = document.getElementById('dc-badge');
+      badge.textContent = meta.label;
+      badge.className = `inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${meta.badgeBg}`;
+      document.getElementById('dc-township').textContent = item.township;
+      document.getElementById('dc-name').textContent = item.name;
+      document.getElementById('dc-address').textContent = item.address;
+
+      const phoneRow = document.getElementById('dc-phone-row');
+      const phoneLink = document.getElementById('dc-phone');
+      if (item.phone) {
+        phoneRow.classList.remove('hidden');
+        phoneLink.textContent = item.phone;
+        phoneLink.href = `tel:${item.phone.replace(/[^0-9+]/g, '')}`;
+      } else {
+        phoneRow.classList.add('hidden');
+      }
+
+      const noteRow = document.getElementById('dc-note-row');
+      const noteEl = document.getElementById('dc-note');
+      if (item.note) {
+        noteRow.classList.remove('hidden');
+        noteEl.textContent = item.note;
+      } else {
+        noteRow.classList.add('hidden');
+      }
+
+      document.getElementById('dc-coords').textContent = `座標：${item.lat.toFixed(5)}, ${item.lng.toFixed(5)}`;
+      document.getElementById('dc-gmaps').href = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(item.name + ' ' + item.address)}`;
+      document.getElementById('dc-osm').href = `https://www.openstreetmap.org/?mlat=${item.lat}&mlon=${item.lng}#map=17/${item.lat}/${item.lng}`;
+
+      document.getElementById('detail-card').classList.remove('hidden');
+    }
+
+    function renderListDrawer(items) {
+      const body = document.getElementById('list-body');
+      document.getElementById('list-count').textContent = `目前篩選共 ${items.length} 筆（點擊飛往 3D 建築）`;
+      body.innerHTML = '';
+
+      if (items.length === 0) {
+        body.innerHTML = '<div class="p-6 text-center text-xs text-slate-400">查無符合條件的醫療單位，請嘗試調整篩選條件。</div>';
+        return;
+      }
+
+      items.forEach(item => {
+        const meta = CAT_META[item.cat];
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'w-full text-left rounded-xl bg-white/80 hover:bg-indigo-50/90 border border-slate-200/80 px-3 py-2 transition flex flex-col gap-0.5';
+        btn.innerHTML = `
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-bold text-xs text-slate-900 truncate">${item.highlight ? '★ ' : ''}${item.name}</span>
+            <span class="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${meta.badgeBg}">${meta.label}</span>
+          </div>
+          <div class="text-[11px] text-slate-500 truncate">${item.township} · ${item.address}</div>
+        `;
+        btn.addEventListener('click', () => {
+          selectFacility(item.id);
+          if (window.innerWidth < 640) {
+            state.listOpen = false;
+            document.getElementById('list-drawer').classList.add('hidden');
+          }
+        });
+        body.appendChild(btn);
+      });
+    }
+
+    // =========================================================================
+    // 6. Wire Interactive Controls
+    // =========================================================================
+    document.getElementById('dc-close').addEventListener('click', () => {
+      document.getElementById('detail-card').classList.add('hidden');
+    });
+
+    document.getElementById('dc-copy').addEventListener('click', () => {
+      const addr = document.getElementById('dc-address').textContent;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(addr).then(() => showToast('已複製地址：' + addr)).catch(() => fallbackCopy(addr));
+      } else {
+        fallbackCopy(addr);
+      }
+    });
+
+    function fallbackCopy(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); showToast('已複製地址：' + text); } catch (e) {}
+      document.body.removeChild(ta);
+    }
+
+    document.getElementById('btn-dinghao').addEventListener('click', () => {
+      state.cat = 'all';
+      state.township = 'all';
+      state.search = '';
+      document.getElementById('township-select').value = 'all';
+      document.getElementById('search-input').value = '';
+      document.querySelectorAll('.cat-btn').forEach(b => b.classList.toggle('active', b.dataset.cat === 'all'));
+      updateUI();
+      selectFacility('c-29');
+    });
+
+    document.getElementById('btn-county').addEventListener('click', () => {
+      flyMapTo({ center: [121.45, 23.68], zoom: 9.2, pitch: state.is3D ? 48 : 0, bearing: state.is3D ? -10 : 0, duration: 1000 });
+    });
+
+    document.getElementById('btn-city').addEventListener('click', () => {
+      flyMapTo({ center: [121.603, 23.982], zoom: 13.0, pitch: state.is3D ? 56 : 0, bearing: state.is3D ? -14 : 0, duration: 900 });
+    });
+
+    document.querySelectorAll('.cat-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.cat = btn.dataset.cat;
+        document.querySelectorAll('.cat-btn').forEach(b => b.classList.toggle('active', b === btn));
+        updateUI();
+      });
+    });
+
+    townshipSelect.addEventListener('change', (e) => {
+      state.township = e.target.value;
+      updateUI();
+      const filtered = getFilteredFacilities();
+      if (filtered.length > 0 && state.township !== 'all') {
+        const avgLng = filtered.reduce((s, f) => s + f.lng, 0) / filtered.length;
+        const avgLat = filtered.reduce((s, f) => s + f.lat, 0) / filtered.length;
+        flyMapTo({ center: [avgLng, avgLat], zoom: 12.8, pitch: state.is3D ? 54 : 0, duration: 850 });
+      }
+    });
+
+    document.getElementById('search-input').addEventListener('input', (e) => {
+      state.search = e.target.value;
+      updateUI();
+    });
+
+    document.getElementById('btn-list').addEventListener('click', () => {
+      state.listOpen = !state.listOpen;
+      document.getElementById('list-drawer').classList.toggle('hidden', !state.listOpen);
+      document.getElementById('btn-list').classList.toggle('active', state.listOpen);
+    });
+
+    document.getElementById('list-close').addEventListener('click', () => {
+      state.listOpen = false;
+      document.getElementById('list-drawer').classList.add('hidden');
+      document.getElementById('btn-list').classList.remove('active');
+    });
+
+    document.getElementById('btn-view-mode').addEventListener('click', (e) => {
+      state.is3D = !state.is3D;
+      e.target.textContent = state.is3D ? '平面' : '3D立體';
+      if (useFallback) {
+        drawFallback(getFilteredFacilities());
+      } else if (map) {
+        map.easeTo({ pitch: state.is3D ? 56 : 0, bearing: state.is3D ? -14 : 0, duration: 600 });
+      }
+    });
+
+    document.getElementById('basemap-select').addEventListener('change', (e) => {
+      const mode = e.target.value;
+      state.basemap = mode;
+      if (!useFallback && map) {
+        const src = map.getSource('basemap');
+        if (src && src.setTiles) src.setTiles([BASEMAPS[mode]]);
+      }
+    });
+
+    document.getElementById('btn-replay').addEventListener('click', () => {
+      const filtered = getFilteredFacilities();
+      flyMapTo({ center: [121.55, 23.80], zoom: 9.5, pitch: 40, bearing: 0, duration: 500 });
+      setTimeout(() => {
+        flyMapTo({ center: [121.603, 23.982], zoom: 12.6, pitch: state.is3D ? 56 : 0, bearing: state.is3D ? -14 : 0, duration: 1100 });
+        animatePillars(filtered);
+      }, 450);
+    });
+
+    document.getElementById('btn-notes-toggle').addEventListener('click', () => {
+      const notes = document.getElementById('data-notes');
+      const arrow = document.getElementById('notes-arrow');
+      const isHidden = notes.classList.toggle('hidden');
+      arrow.textContent = isHidden ? '▶' : '▼';
+    });
+  </script>
+</body>
+</html>
